@@ -68,9 +68,19 @@
           <div class="hint">该应用 SDK 调用未显式传 source 时使用</div>
         </el-form-item>
         <el-form-item label="允许文件类型">
-          <el-select v-model="createForm.allowedContentTypes" multiple filterable allow-create default-first-option style="width:100%" placeholder="选择或输入 MIME 类型">
-            <el-option v-for="option in uploadTypes" :key="option.value" :value="option.value" :label="option.label" />
-          </el-select>
+          <!-- 能塞下就全部展示，塞不下才折叠出 +N；悬停用 KPopover 展示完整列表，下拉打开期间收起弹层避免遮挡选项 -->
+          <KPopover placement="top" trigger="hover" class="type-select-popover-root">
+            <KPopoverTrigger ref="createTriggerRef" class="type-select-trigger">
+              <el-select v-model="createForm.allowedContentTypes" multiple collapse-tags :max-collapse-tags="createMaxCollapse" filterable allow-create default-first-option :fit-input-width="true" style="width:100%" placeholder="选择或输入 MIME 类型" @visible-change="v => onTypesDdVisible(v, createTriggerRef)">
+                <el-option v-for="t in uploadTypes" :key="t" :value="t" :label="t" :title="t" />
+              </el-select>
+            </KPopoverTrigger>
+            <KPopoverContent v-if="createTypesCollapsed && !typesDdOpen">
+              <div class="type-select-pop">
+                <code v-for="t in createForm.allowedContentTypes" :key="t">{{ t }}</code>
+              </div>
+            </KPopoverContent>
+          </KPopover>
           <div class="hint">可输入自定义类型，如 application/pdf、text/plain；支持 image/* 这类类型分组，*/* 表示不限类型</div>
         </el-form-item>
         <el-form-item label="大小上限">
@@ -106,9 +116,19 @@
           <div class="hint">该应用 SDK 调用未显式传 source 时使用；只影响后续上传/下载路由，已有文件不受影响</div>
         </el-form-item>
         <el-form-item label="允许文件类型">
-          <el-select v-model="editForm.allowedContentTypes" multiple filterable allow-create default-first-option style="width:100%" placeholder="选择或输入 MIME 类型">
-            <el-option v-for="option in uploadTypes" :key="option.value" :value="option.value" :label="option.label" />
-          </el-select>
+          <!-- 能塞下就全部展示，塞不下才折叠出 +N；悬停用 KPopover 展示完整列表，下拉打开期间收起弹层避免遮挡选项 -->
+          <KPopover placement="top" trigger="hover" class="type-select-popover-root">
+            <KPopoverTrigger ref="editTriggerRef" class="type-select-trigger">
+              <el-select v-model="editForm.allowedContentTypes" multiple collapse-tags :max-collapse-tags="editMaxCollapse" filterable allow-create default-first-option :fit-input-width="true" style="width:100%" placeholder="选择或输入 MIME 类型" @visible-change="v => onTypesDdVisible(v, editTriggerRef)">
+                <el-option v-for="t in uploadTypes" :key="t" :value="t" :label="t" :title="t" />
+              </el-select>
+            </KPopoverTrigger>
+            <KPopoverContent v-if="editTypesCollapsed && !typesDdOpen">
+              <div class="type-select-pop">
+                <code v-for="t in editForm.allowedContentTypes" :key="t">{{ t }}</code>
+              </div>
+            </KPopoverContent>
+          </KPopover>
           <div class="hint">可输入自定义类型，如 application/pdf、text/plain；支持 image/* 这类类型分组，*/* 表示不限类型</div>
         </el-form-item>
         <el-form-item label="大小上限">
@@ -140,14 +160,50 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import api from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { KPopover, KPopoverTrigger, KPopoverContent } from '@kk-2004/ui-components'
 import { copyText } from '../../utils/clipboard'
 
 const apps = ref([])
 const loading = ref(false)
 const sources = ref([])
+
+// 允许文件类型：下拉打开期间收起 KPopover（避免遮挡选项）
+const typesDdOpen = ref(false)
+let typesDdTriggerEl = null
+const createTriggerRef = ref(null)
+const editTriggerRef = ref(null)
+const onTypesDdVisible = (visible, triggerRef) => {
+  typesDdOpen.value = visible
+  if (visible) {
+    typesDdTriggerEl = triggerRef?.value?.$el || null
+    triggerRef?.value?.$el?.dispatchEvent(new MouseEvent('mouseleave'))
+  }
+}
+// KPopoverContent 只在 isOpen 变化时定位，且模板根节点是 Teleport。内容在 isOpen 仍为 true 期间
+// 被卸载又重挂时（下拉开合、measure 引发的 v-if 翻转等多条路径），不会触发定位，弹层停在 top:0/left:0。
+// 这里用 MutationObserver 兜底：弹层元素插入 body 或 style 被模板绑定重写时，立即按触发器位置重定位。
+const positionTypesPop = () => {
+  const pop = document.querySelector('.k-popover:has(> .type-select-pop)')
+  if (!pop) return
+  const activeRef = createVisible.value ? createTriggerRef : (editVisible.value ? editTriggerRef : null)
+  const triggerEl = typesDdTriggerEl || activeRef?.value?.$el || null
+  if (!triggerEl || !document.contains(triggerEl)) return
+  const r = triggerEl.getBoundingClientRect()
+  const top = `${r.top + window.scrollY - pop.offsetHeight}px`
+  const left = `${r.left + window.scrollX + r.width / 2 - pop.offsetWidth / 2}px`
+  if (pop.style.top !== top) pop.style.top = top
+  if (pop.style.left !== left) pop.style.left = left
+}
+let typesPopObserver = null
+onMounted(() => {
+  // KPopoverContent 直接 Teleport 到 body，监听 body 即可；自身的回写会再次触发回调，但值相同不再写入，自然收敛
+  typesPopObserver = new MutationObserver(positionTypesPop)
+  typesPopObserver.observe(document.body, { childList: true, attributes: true, attributeFilter: ['style'] })
+})
+onBeforeUnmount(() => typesPopObserver?.disconnect())
 
 const formatTime = (v) => {
   if (!v) return '—'
@@ -177,16 +233,16 @@ onMounted(async () => {
 })
 
 const uploadTypes = [
-  { label: '全部类型', value: '*/*' },
-  { label: '图片', value: 'image/*' },
-  { label: '音频', value: 'audio/*' },
-  { label: '视频', value: 'video/*' },
-  { label: 'PDF', value: 'application/pdf' },
-  { label: '文本', value: 'text/*' },
-  { label: 'ZIP', value: 'application/zip' },
-  { label: 'Word', value: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
-  { label: 'Excel', value: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
-  { label: 'PowerPoint', value: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }
+  '*/*',
+  'image/*',
+  'audio/*',
+  'video/*',
+  'text/*',
+  'application/pdf',
+  'application/zip',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 ]
 
 // ===== 新建 =====
@@ -222,6 +278,33 @@ const submitCreate = async () => {
 const editVisible = ref(false)
 const editing = ref(false)
 const editForm = ref({ id: null, appName: '', description: '', rootPath: '', defaultSource: '', allowedContentTypes: ['image/*', 'audio/*', 'video/*'], maxUploadMb: 50 })
+
+// 允许文件类型：按实际宽度折叠。max-collapse-tags 是静态值，这里渲染后测量标签区是否换行，
+// 塞得下就逐步放开到全部展示，塞不下才折出 +N（至少保留 1 个标签，过长时自身省略）。
+// collapsed 在测量结束后才更新：循环中间态不驱动弹层 v-if，
+// 否则删除标签时弹层会随中间态卸载又重挂，KPopover 的 isOpen 未变化导致不重新定位（跑到左上角）。
+const setupTypeCollapse = (form, triggerRef) => {
+  const maxCollapse = ref(99)
+  const collapsed = ref(false)
+  const measure = async () => {
+    const list = form.value.allowedContentTypes || []
+    let m = Math.max(list.length, 1)
+    for (;;) {
+      maxCollapse.value = m
+      await nextTick()
+      const selection = triggerRef.value?.$el?.querySelector('.el-select__selection')
+      if (!selection) { collapsed.value = false; return }
+      // 单行标签高 24px，超过说明已换行（塞不下）
+      if (m <= 1 || selection.offsetHeight <= 32) break
+      m -= 1
+    }
+    collapsed.value = maxCollapse.value < list.length
+  }
+  watch(() => [...(form.value.allowedContentTypes || [])], measure)
+  return { maxCollapse, collapsed }
+}
+const { maxCollapse: createMaxCollapse, collapsed: createTypesCollapsed } = setupTypeCollapse(createForm, createTriggerRef)
+const { maxCollapse: editMaxCollapse, collapsed: editTypesCollapsed } = setupTypeCollapse(editForm, editTriggerRef)
 const openEdit = (row) => {
   editForm.value = { id: row.id, appName: row.appName, description: row.description || '',
     rootPath: row.rootPath || '', defaultSource: row.defaultSource || '',
@@ -347,6 +430,11 @@ const copyToken = async () => {
 }
 </script>
 
+<style>
+/* KPopover 传送到 body 且 z-index 仅 50，会被 el-dialog 遮罩（2000+）盖住；
+   KPopoverContent 根节点是 Teleport，class 透传不生效，改用 :has() 从内容侧定位本页的两处弹层 */
+.k-popover:has(> .type-select-pop) { z-index: 3000; }
+</style>
 <style scoped>
 .open-apps-wrap { display: flex; flex-direction: column; gap: 20px; }
 .card-header {
@@ -388,5 +476,33 @@ const copyToken = async () => {
   flex: 1;
   word-break: break-all;
   font-size: 13px;
+}
+
+/* 允许文件类型选择器：KPopover 撑满表单项宽度；单个标签放不下时显示省略号 */
+.type-select-popover-root { display: block; width: 100%; }
+.type-select-trigger {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.type-select-trigger :deep(.el-select__selection .el-tag) { max-width: 100%; }
+.type-select-trigger :deep(.el-select__selection .el-tag__content) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.type-select-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 320px;
+  line-height: 1.5;
+}
+.type-select-pop code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 </style>
