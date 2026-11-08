@@ -3,6 +3,7 @@ package com.kk.openapi.service;
 import com.kk.config.MinioProperties;
 import com.kk.config.OssProperties;
 import com.kk.openapi.entity.OpenApp;
+import com.kk.share.service.ShareLinkService;
 import com.kk.storage.StorageBrowserRegistry;
 import com.kk.storage.StorageBrowserService;
 import com.kk.storage.StorageKeys;
@@ -49,6 +50,7 @@ public class OpenFileService {
     private final OssProperties ossProperties;
     private final ObjectProvider<MultipartUploadService> multipartUploadService;
     private final CdnPreviewLinkService cdnPreviewLinkService;
+    private final ShareLinkService shareLinkService;
 
     // ===== 数据源路由 =====
 
@@ -299,6 +301,31 @@ public class OpenFileService {
         CdnPreviewLinkService.CreatedLink link = cdnPreviewLinkService.createForOpenApp(
                 fileId, seconds, app.getId());
         return new CdnLinkResult(link.token(), seconds, seconds == 0L, link.contentType());
+    }
+
+    // ===== 分享链接 =====
+
+    /**
+     * 为本应用的单个已完成上传文件创建 FILE_SET 分享链接（内容中心 /share 页）。
+     * expireSeconds 省略或为 0 表示永久；filename 省略时取文件原名。
+     */
+    @Transactional
+    public ShareLinkService.CreatedShare shareLink(OpenApp app, Long fileId, Long expireSeconds, String filename) {
+        if (fileId == null) {
+            throw new IllegalArgumentException("fileId 不能为空");
+        }
+        if (expireSeconds != null && expireSeconds < 0L) {
+            throw new IllegalArgumentException("有效期不能为负数");
+        }
+        StoredFile f = storedFileRepository.findById(fileId).orElse(null);
+        // 越权、上传中与不存在统一按 404 处理，避免探测其他应用的文件
+        if (f == null || !StoredFile.TYPE_FILE.equals(f.getType())
+                || StoredFile.STATUS_UPLOADING.equals(f.getStatus())
+                || !app.getId().equals(f.getOpenAppId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "文件不存在");
+        }
+        String name = StringUtils.hasText(filename) ? filename.trim() : StorageKeys.baseName(f.getOriginalName());
+        return shareLinkService.createFileSet(List.of(f.getId()), expireSeconds, name);
     }
 
     // ===== helpers =====

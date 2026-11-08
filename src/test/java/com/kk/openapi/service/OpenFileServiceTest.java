@@ -18,6 +18,7 @@ import static org.mockito.Mockito.doThrow;
 import com.kk.config.MinioProperties;
 import com.kk.config.OssProperties;
 import com.kk.openapi.entity.OpenApp;
+import com.kk.share.service.ShareLinkService;
 import com.kk.storage.StorageBrowserRegistry;
 import com.kk.storage.StorageBrowserService;
 import com.kk.storage.entity.StoredFile;
@@ -55,6 +56,7 @@ class OpenFileServiceTest {
     @Mock private ObjectProvider<MultipartUploadService> multipartProvider;
     @Mock private MultipartUploadService multipartUploadService;
     @Mock private CdnPreviewLinkService cdnPreviewLinkService;
+    @Mock private ShareLinkService shareLinkService;
     @Mock private StorageBrowserService ossSvc;
     @Mock private StorageBrowserService minioSvc;
 
@@ -68,7 +70,7 @@ class OpenFileServiceTest {
         OssProperties ossProperties = new OssProperties();
         ossProperties.setPrefix("oss-prefix");
         service = new OpenFileService(storedFileRepository, registry, openAppService, storedFileService,
-                minioProperties, ossProperties, multipartProvider, cdnPreviewLinkService);
+                minioProperties, ossProperties, multipartProvider, cdnPreviewLinkService, shareLinkService);
 
         app = new OpenApp();
         app.setId(7L);
@@ -231,6 +233,66 @@ class OpenFileServiceTest {
         assertThatThrownBy(() -> service.completeUpload(app, "k1", "oss"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("其他应用");
+    }
+
+    // ===== 分享链接 =====
+
+    private StoredFile appFile(long id, Long openAppId, String status) {
+        StoredFile f = new StoredFile();
+        f.setId(id);
+        f.setOpenAppId(openAppId);
+        f.setType(StoredFile.TYPE_FILE);
+        f.setStatus(status);
+        f.setOriginalName("docs/report.pdf");
+        return f;
+    }
+
+    @Test
+    void shareLinkCreatesFileSetForOwnFileWithOriginalNameByDefault() {
+        when(storedFileRepository.findById(5L))
+                .thenReturn(Optional.of(appFile(5L, 7L, StoredFile.STATUS_UPLOADED)));
+        when(shareLinkService.createFileSet(List.of(5L), null, "report.pdf"))
+                .thenReturn(new ShareLinkService.CreatedShare("abc", null));
+
+        ShareLinkService.CreatedShare share = service.shareLink(app, 5L, null, " ");
+
+        assertThat(share.code()).isEqualTo("abc");
+        assertThat(share.expireAt()).isNull();
+    }
+
+    @Test
+    void shareLinkPassesExpireAndCustomFilename() {
+        when(storedFileRepository.findById(5L))
+                .thenReturn(Optional.of(appFile(5L, 7L, StoredFile.STATUS_UPLOADED)));
+        when(shareLinkService.createFileSet(List.of(5L), 3600L, "季度报告.pdf"))
+                .thenReturn(new ShareLinkService.CreatedShare("abc", 123L));
+
+        assertThat(service.shareLink(app, 5L, 3600L, "季度报告.pdf").expireAt()).isEqualTo(123L);
+    }
+
+    @Test
+    void shareLinkRejectsOtherAppsMissingOrUploadingFileAs404() {
+        when(storedFileRepository.findById(5L))
+                .thenReturn(Optional.of(appFile(5L, 8L, StoredFile.STATUS_UPLOADED)));
+        when(storedFileRepository.findById(6L))
+                .thenReturn(Optional.of(appFile(6L, 7L, StoredFile.STATUS_UPLOADING)));
+        when(storedFileRepository.findById(404L)).thenReturn(Optional.empty());
+
+        for (Long id : List.of(5L, 6L, 404L)) {
+            assertThatThrownBy(() -> service.shareLink(app, id, null, null))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
+                            .isEqualTo(HttpStatus.NOT_FOUND));
+        }
+        verify(shareLinkService, never()).createFileSet(anyList(), any(), any());
+    }
+
+    @Test
+    void shareLinkValidatesArguments() {
+        assertThatThrownBy(() -> service.shareLink(app, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.shareLink(app, 5L, -1L, null))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     // ===== 分片能力判断 =====

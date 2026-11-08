@@ -20,6 +20,7 @@ SDK 都封装以下开放 API：
 - 分片上传：整文件 MD5 幂等、5 MiB 默认分片、缺失分片续传和 ETag 合并。
 - 下载链接：按 `fileId` 或 `storageKey + source` 获取限时预签名 URL。
 - 媒体 CDN 预览：按 `fileId` 获取图片、音频或视频的稳定预览 URL。
+- 分享链接：按 `fileId` 创建内容中心分享页（`/share?s=code`）的绝对 URL，可选有效期与展示名。
 
 所有内容中心 API 请求携带：
 

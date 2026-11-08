@@ -1,7 +1,7 @@
 # open-file-api Specification
 
 ## Purpose
-面向外部应用的开放文件 API（/api/open/**）：Bearer appToken 鉴权（独立安全链、ROLE_OPEN_APP）、按请求选择数据源（请求 source > 应用级默认 > 兜底 oss）、预签名直传上传（简单 + 按源能力的分片断点续传）、预签名下载链接与媒体 CDN 预览链接。
+面向外部应用的开放文件 API（/api/open/**）：Bearer appToken 鉴权（独立安全链、ROLE_OPEN_APP）、按请求选择数据源（请求 source > 应用级默认 > 兜底 oss）、预签名直传上传（简单 + 按源能力的分片断点续传）、预签名下载链接、媒体 CDN 预览链接与内容中心分享页链接。
 ## Requirements
 ### Requirement: appToken 鉴权
 `/api/open/**` SHALL 通过独立的 STATELESS 安全链鉴权：请求携带 `Authorization: Bearer <appToken>`，系统按 token SHA-256 哈希查找应用并校验启用状态；失败返回 `401` + `ApiError{message}`。应用身份与 AdminUser 会话体系 MUST 完全隔离。
@@ -122,6 +122,25 @@
 #### Scenario: 其他应用文件不可访问
 - **WHEN** 应用请求不属于自己的 `fileId`
 - **THEN** 系统返回 `404 Not Found`
+
+### Requirement: 内容中心分享页链接
+系统 SHALL 提供 `POST /api/open/share-links`：入参为当前应用拥有的 `fileId`，可选 `expireSeconds`（省略或 0 表示永久）与 `filename`（分享展示名，默认文件原名），以 FILE_SET 快照方式创建分享，返回 `{code, url, expireAt}`。`url` MUST 为内容中心分享页绝对地址 `{app.public-base-url 或请求 origin}/share?s={code}`；`expireAt` 为毫秒时间戳，永久为 `null`。
+
+#### Scenario: 默认创建永久分享
+- **WHEN** 应用请求 `{fileId: 116}` 且文件属于本应用、已完成上传
+- **THEN** 系统返回 `expireAt: null` 与可在浏览器直接打开的分享页 `url`
+
+#### Scenario: 指定有效期与展示名
+- **WHEN** 应用请求 `{fileId: 116, expireSeconds: 3600, filename: "报告.pdf"}`
+- **THEN** 系统返回 1 小时后过期的分享链接，分享页以 `报告.pdf` 作为展示名
+
+#### Scenario: 其他应用或上传中的文件不可分享
+- **WHEN** 应用请求不属于自己、不存在或仍在上传中的 `fileId`
+- **THEN** 系统返回 `404 Not Found`，不创建分享链接
+
+#### Scenario: 非法有效期被拒绝
+- **WHEN** 应用请求 `expireSeconds` 为负数
+- **THEN** 系统返回 `400 Bad Request`
 
 ### Requirement: 开放端点限流
 开放 API 端点 SHALL 应用 IP 维度限流（复用既有令牌桶），超频返回 `429`。

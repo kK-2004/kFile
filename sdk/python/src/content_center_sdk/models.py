@@ -109,6 +109,24 @@ class CdnLink:
 
 
 @dataclass(slots=True)
+class ShareLinkRequest:
+    """按 file_id 创建内容中心分享页链接；expire_seconds 省略或为 0 表示永久，filename 为分享展示名。"""
+
+    file_id: int
+    expire_seconds: int | None = None
+    filename: str | None = None
+
+
+@dataclass(slots=True)
+class ShareLink:
+    """内容中心分享页链接；url 为绝对地址（/share?s=code），expire_at 为毫秒时间戳，永久为 None。"""
+
+    code: str
+    url: str
+    expire_at: int | None
+
+
+@dataclass(slots=True)
 class DeleteFilesResult:
     deleted_files: int
     failed_objects: int

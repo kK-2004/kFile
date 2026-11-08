@@ -104,6 +104,24 @@ type CDNLink struct {
 	ContentType string `json:"contentType"`
 }
 
+// ShareLinkRequest 按 fileId 创建内容中心分享页链接；ExpireSeconds 省略或为 0 表示永久，Filename 为分享展示名（默认文件原名）。
+type ShareLinkRequest struct {
+	FileID        int64  `json:"fileId"`
+	ExpireSeconds *int64 `json:"expireSeconds,omitempty"`
+	Filename      string `json:"filename,omitempty"`
+}
+
+func ShareLinkByFileID(fileID int64) ShareLinkRequest {
+	return ShareLinkRequest{FileID: fileID}
+}
+
+// ShareLink 是内容中心分享页链接；URL 为绝对地址（/share?s=code），ExpireAt 为毫秒时间戳，永久为 nil。
+type ShareLink struct {
+	Code     string `json:"code"`
+	URL      string `json:"url"`
+	ExpireAt *int64 `json:"expireAt"`
+}
+
 type DeleteFilesResult struct {
 	DeletedFiles  int `json:"deletedFiles"`
 	FailedObjects int `json:"failedObjects"`

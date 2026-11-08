@@ -1,6 +1,6 @@
 # content-center-sdk
 
-内容中心（k-File）开放 API 官方 Java SDK：**appToken 鉴权 + 预签名直传上传（简单 / 分片断点续传）+ 下载链接 + 媒体 CDN 预览链接**。
+内容中心（k-File）开放 API 官方 Java SDK：**appToken 鉴权 + 预签名直传上传（简单 / 分片断点续传）+ 下载链接 + 媒体 CDN 预览链接 + 分享页链接**。
 
 - 零 Spring 依赖：HTTP 使用 JDK `java.net.http.HttpClient`，JSON 使用 Jackson，字节码目标 **Java 17**
 - 文件字节经预签名 URL **直传对象存储**，不经过内容中心服务端（上传流量不占服务端带宽）
@@ -201,6 +201,19 @@ CdnLink preview = client.getCdnLink(
 
 返回 `CdnLink(url, expiresIn, permanent, contentType)`。`url` 是稳定的公开地址，可直接用于 `<img>`、`<audio>`、`<video>`；SDK 调用方不需要解析或修改对象存储预签名 URL。永久链接会在服务端访问时动态换取短期对象存储签名，删除文件后自动失效。文件不属于当前应用或不是图片、音频、视频时，服务端拒绝生成链接。
 
+### 分享页链接 `createShareLink`
+
+```java
+// 默认永久有效；分享展示名默认取文件原名
+ShareLink share = client.createShareLink(ShareLinkRequest.ofFileId(fileId));
+
+// 指定有效期（秒）与分享展示名
+ShareLink share = client.createShareLink(
+        ShareLinkRequest.ofFileId(fileId).expiresIn(7 * 24 * 3600).filename("季度报告.pdf"));
+```
+
+返回 `ShareLink(code, url, expireAt)`。`url` 是内容中心分享页的绝对地址（`{内容中心地址}/share?s={code}`），可直接在浏览器新标签页打开，访问者无需登录或 appToken；`expireAt` 为过期时间毫秒时间戳，永久分享为 `null`。只能分享当前应用已完成上传的文件（其他应用的文件、上传中或不存在的 fileId 返回 404），有效期为负数返回 400。分享内容为创建时的文件快照，文件被删除后分享页中该条目置灰。
+
 ### 批量删除 `deleteFiles`
 
 ```java
@@ -266,7 +279,7 @@ try {
 
 ## 服务端契约（v0.1）
 
-SDK 封装以下端点（均携带 `Authorization: Bearer <appToken>`，协议细节与 curl 示例见服务端仓库 `docs/open-api.md`）：
+SDK 封装以下端点（均携带 `Authorization: Bearer <appToken>`，协议细节见服务端仓库 `openspec/specs/open-file-api/spec.md`）：
 
 | SDK 方法 | 端点 |
 |---|---|
@@ -276,5 +289,7 @@ SDK 封装以下端点（均携带 `Authorization: Bearer <appToken>`，协议�
 | `initMultipartUpload` / `signMultipartPart` / `completeMultipartUpload` | 拆分调用分片端点，供浏览器直传 |
 | `getDownloadLink` | `POST /api/open/download-links` |
 | `getCdnLink` | `POST /api/open/cdn-links` |
+| `createShareLink` | `POST /api/open/share-links` |
+| `deleteFiles` | `POST /api/open/files/batch-delete` |
 
-修改 SDK 契约需同步更新服务端 `docs/open-api.md` 与本文件。
+修改 SDK 契约需同步更新服务端 `openspec/specs/open-file-api/spec.md` 与本文件。

@@ -20,6 +20,8 @@ from .models import (
     MultipartInit,
     MultipartOptions,
     MultipartPart,
+    ShareLink,
+    ShareLinkRequest,
     UploadInit,
     UploadOptions,
     UploadResult,
@@ -350,6 +352,25 @@ class ContentCenterClient:
             expires_in=int(data["expiresIn"]),
             permanent=bool(data["permanent"]),
             content_type=str(data["contentType"]) if data.get("contentType") is not None else None,
+        )
+
+    def create_share_link(self, request: ShareLinkRequest) -> ShareLink:
+        """Create a content-center share page link for a completed file of the current app."""
+        payload: dict[str, Any] = {
+            key: value
+            for key, value in {
+                "fileId": request.file_id,
+                "expireSeconds": request.expire_seconds,
+                "filename": request.filename,
+            }.items()
+            if value is not None
+        }
+        data = self._post_json("/api/open/share-links", payload)
+        expire_at = data.get("expireAt")
+        return ShareLink(
+            code=str(data["code"]),
+            url=str(data["url"]),
+            expire_at=int(expire_at) if expire_at is not None else None,
         )
 
     def delete_files(self, file_ids: Sequence[int] | None = None) -> DeleteFilesResult:

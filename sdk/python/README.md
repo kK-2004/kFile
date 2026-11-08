@@ -91,6 +91,19 @@ print(download.url, preview.url)
 
 也可以用 `DownloadLinkRequest.by_key(storage_key, source)` 按 storage key 获取下载链接。服务端返回的 URL 会原样返回。
 
+## 分享页链接
+
+```python
+from content_center_sdk import ShareLinkRequest
+
+share = client.create_share_link(
+    ShareLinkRequest(file_id=result.file_id, expire_seconds=7 * 24 * 3600, filename="report.pdf")
+)
+print(share.url, share.expire_at)
+```
+
+`url` 为内容中心分享页的绝对地址（`/share?s=code`），可直接在浏览器打开；`expire_seconds` 省略或为 0 表示永久，此时 `expire_at` 为 `None`。只能分享当前应用已完成上传的文件，其他 fileId 返回 404。
+
 ## 批量删除
 
 ```python

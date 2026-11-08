@@ -72,7 +72,7 @@ class OpenFileBatchDeleteServiceTest {
                 registry, shareLinkService, minioProperties, ossProperties, adminUserRepository,
                 submissionRepository, appConfigService);
         service = new OpenFileService(storedFileRepository, registry, openAppService, storedFileService,
-                minioProperties, ossProperties, multipartProvider, cdnPreviewLinkService);
+                minioProperties, ossProperties, multipartProvider, cdnPreviewLinkService, shareLinkService);
 
         app = new OpenApp();
         app.setId(7L);

@@ -76,6 +76,20 @@ preview, err := client.GetCDNLink(ctx, contentcentersdk.CDNLinkByFileID(result.F
 
 `GetDownloadLink` also accepts `DownloadLinkByKey(storageKey, source)`. URLs returned by the service are passed through unchanged.
 
+## Share links
+
+```go
+request := contentcentersdk.ShareLinkByFileID(result.FileID)
+expire := int64(7 * 24 * 3600) // omit or 0 for a permanent share
+request.ExpireSeconds = &expire
+request.Filename = "report.pdf" // display name, defaults to the original file name
+share, err := client.CreateShareLink(ctx, request)
+// share.URL is an absolute content-center share page URL (/share?s=<code>);
+// share.ExpireAt is epoch milliseconds, nil for permanent shares.
+```
+
+Only completed files belonging to the current app can be shared; other fileIds return 404.
+
 ## Batch delete
 
 ```go

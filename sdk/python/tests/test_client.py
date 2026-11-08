@@ -10,6 +10,7 @@ from content_center_sdk import (
     ContentCenterError,
     DownloadLinkRequest,
     MultipartOptions,
+    ShareLinkRequest,
     UploadOptions,
 )
 
@@ -352,3 +353,43 @@ def test_delete_files_posts_batch_and_parses_counts() -> None:
         "authorization": "Bearer kapp_test",
         "body": {"fileIds": [9, 3]},
     }
+
+
+def test_create_share_link_posts_request_and_parses_response() -> None:
+    captured: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/open/share-links"
+        assert request.headers["Authorization"] == "Bearer kapp_test"
+        body = json.loads(request.content)
+        captured.append(body)
+        if body["fileId"] == 404:
+            return httpx.Response(404, json={"message": "文件不存在"}, request=request)
+        return httpx.Response(
+            200,
+            json={
+                "code": "Ab3",
+                "url": "https://file.example/share?s=Ab3",
+                "expireAt": 1700000000000 if "expireSeconds" in body else None,
+            },
+            request=request,
+        )
+
+    with ContentCenterClient(
+        "https://file.example", "kapp_test", transport=httpx.MockTransport(handler)
+    ) as client:
+        timed = client.create_share_link(
+            ShareLinkRequest(file_id=9, expire_seconds=600, filename="报表.pdf")
+        )
+        permanent = client.create_share_link(ShareLinkRequest(file_id=9))
+        with pytest.raises(ContentCenterError) as exc:
+            client.create_share_link(ShareLinkRequest(file_id=404))
+
+    assert timed.code == "Ab3"
+    assert timed.url == "https://file.example/share?s=Ab3"
+    assert timed.expire_at == 1700000000000
+    assert permanent.expire_at is None
+    assert captured[0] == {"fileId": 9, "expireSeconds": 600, "filename": "报表.pdf"}
+    assert captured[1] == {"fileId": 9}
+    assert exc.value.status == 404
+    assert "文件不存在" in str(exc.value)

@@ -378,6 +378,62 @@ func TestGetDownloadAndCDNLinksPreserveServerURLs(t *testing.T) {
 	}
 }
 
+func TestCreateShareLinkPostsRequestAndParsesResponse(t *testing.T) {
+	var authorization string
+	var requestBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/open/share-links" || r.Method != http.MethodPost {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		authorization = r.Header.Get("Authorization")
+		body, _ := io.ReadAll(r.Body)
+		requestBody = string(body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(requestBody, `"fileId":404`) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"文件不存在"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":"Ab3","url":"https://file.example/share?s=Ab3","expireAt":1700000000000}`))
+	}))
+	defer server.Close()
+
+	client, err := NewClient(ClientConfig{BaseURL: server.URL, AppToken: "kapp_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ShareLinkByFileID(9)
+	expire := int64(600)
+	request.ExpireSeconds = &expire
+	request.Filename = "报表.pdf"
+	link, err := client.CreateShareLink(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.Code != "Ab3" || link.URL != "https://file.example/share?s=Ab3" || link.ExpireAt == nil || *link.ExpireAt != 1700000000000 {
+		t.Fatalf("unexpected share link: %+v", link)
+	}
+	if authorization != "Bearer kapp_test" {
+		t.Fatalf("unexpected authorization: %s", authorization)
+	}
+	if requestBody != `{"fileId":9,"expireSeconds":600,"filename":"报表.pdf"}` {
+		t.Fatalf("unexpected request: %s", requestBody)
+	}
+
+	if _, err := client.CreateShareLink(context.Background(), ShareLinkByFileID(9)); err != nil {
+		t.Fatal(err)
+	}
+	if requestBody != `{"fileId":9}` {
+		t.Fatalf("permanent share should omit optional fields: %s", requestBody)
+	}
+
+	_, err = client.CreateShareLink(context.Background(), ShareLinkByFileID(404))
+	var apiErr *ContentCenterError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound || apiErr.Message != "文件不存在" {
+		t.Fatalf("expected 404 ContentCenterError, got %v", err)
+	}
+}
+
 func TestDeleteFilesPostsBatchAndParsesCounts(t *testing.T) {
 	var authorization string
 	var requestBody string

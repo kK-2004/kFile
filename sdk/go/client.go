@@ -359,6 +359,15 @@ func (c *Client) GetCDNLink(ctx context.Context, request CDNLinkRequest) (CDNLin
 	return result, nil
 }
 
+// CreateShareLink 为本应用已完成上传的文件创建内容中心分享页链接。
+func (c *Client) CreateShareLink(ctx context.Context, request ShareLinkRequest) (ShareLink, error) {
+	var result ShareLink
+	if err := c.postJSON(ctx, "/api/open/share-links", request, &result); err != nil {
+		return ShareLink{}, err
+	}
+	return result, nil
+}
+
 func (c *Client) DeleteFiles(ctx context.Context, fileIDs []int64) (DeleteFilesResult, error) {
 	if fileIDs == nil {
 		fileIDs = []int64{}

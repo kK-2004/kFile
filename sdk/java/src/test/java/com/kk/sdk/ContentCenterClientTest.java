@@ -7,6 +7,8 @@ import com.kk.sdk.ContentCenterClient.DownloadLink;
 import com.kk.sdk.ContentCenterClient.DownloadLinkRequest;
 import com.kk.sdk.ContentCenterClient.CdnLink;
 import com.kk.sdk.ContentCenterClient.CdnLinkRequest;
+import com.kk.sdk.ContentCenterClient.ShareLink;
+import com.kk.sdk.ContentCenterClient.ShareLinkRequest;
 import com.kk.sdk.ContentCenterClient.MultipartOptions;
 import com.kk.sdk.ContentCenterClient.UploadOptions;
 import com.kk.sdk.ContentCenterClient.UploadResult;
@@ -279,6 +281,45 @@ class ContentCenterClientTest {
         assertThat(link.permanent()).isTrue();
         assertThat(link.contentType()).isEqualTo("image/png");
         assertThat(capturedJson.get(0)).contains("\"fileId\":9").doesNotContain("expiresIn");
+    }
+
+    @Test
+    void createsShareLinkWithExpiryAndFilename() {
+        route("/api/open/share-links", ex -> json(ex, 200,
+                "{\"code\":\"Ab3\",\"url\":\"https://file.example/share?s=Ab3\",\"expireAt\":1700000000000}"));
+
+        ShareLink link = client().createShareLink(
+                ShareLinkRequest.ofFileId(9L).expiresIn(600).filename("报表.pdf"));
+
+        assertThat(link.code()).isEqualTo("Ab3");
+        assertThat(link.url()).isEqualTo("https://file.example/share?s=Ab3");
+        assertThat(link.expireAt()).isEqualTo(1700000000000L);
+        assertThat(capturedAuth).isEqualTo("Bearer kapp_test");
+        assertThat(capturedJson.get(0)).contains("\"fileId\":9")
+                .contains("\"expireSeconds\":600").contains("\"filename\":\"报表.pdf\"");
+    }
+
+    @Test
+    void createsPermanentShareLinkByDefault() {
+        route("/api/open/share-links", ex -> json(ex, 200,
+                "{\"code\":\"Ab3\",\"url\":\"https://file.example/share?s=Ab3\",\"expireAt\":null}"));
+
+        ShareLink link = client().createShareLink(ShareLinkRequest.ofFileId(9L));
+
+        assertThat(link.expireAt()).isNull();
+        assertThat(capturedJson.get(0)).contains("\"fileId\":9")
+                .doesNotContain("expireSeconds").doesNotContain("filename");
+    }
+
+    @Test
+    void shareLinkNotFoundThrowsContentCenterException() {
+        route("/api/open/share-links", ex -> json(ex, 404, "{\"message\":\"文件不存在\"}"));
+
+        ContentCenterException e = (ContentCenterException) org.assertj.core.api.Assertions.catchThrowable(
+                () -> client().createShareLink(ShareLinkRequest.ofFileId(9L)));
+
+        assertThat(e.getStatus()).isEqualTo(404);
+        assertThat(e.getMessage()).contains("文件不存在");
     }
 
     @Test

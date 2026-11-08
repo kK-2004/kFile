@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kk.sdk.model.DownloadLinkResponse;
 import com.kk.sdk.model.CdnLinkResponse;
+import com.kk.sdk.model.ShareLinkResponse;
 import com.kk.sdk.model.MultipartCompleteResponse;
 import com.kk.sdk.model.MultipartInitResponse;
 import com.kk.sdk.model.UploadCompleteResponse;
@@ -101,6 +102,12 @@ public final class ContentCenterClient {
     /** 图片、音频、视频的 CDN 预览链接；url 可直接交给浏览器媒体标签使用。 */
     public record CdnLink(String url, long expiresIn, boolean permanent, String contentType) {}
 
+    /**
+     * 内容中心分享页链接；url 为可在浏览器新标签页打开的绝对地址（{@code /share?s=code}）。
+     * expireAt 为过期时间毫秒时间戳，永久分享为 null。
+     */
+    public record ShareLink(String code, String url, Long expireAt) {}
+
     /** 简单上传选项 */
     public record UploadOptions(String source, String path, String contentType) {
         public static UploadOptions defaults() { return new UploadOptions(null, null, null); }
@@ -130,6 +137,13 @@ public final class ContentCenterClient {
     public record CdnLinkRequest(Long fileId, Long expiresIn) {
         public static CdnLinkRequest ofFileId(long fileId) { return new CdnLinkRequest(fileId, null); }
         public CdnLinkRequest expiresIn(long v) { return new CdnLinkRequest(fileId, v); }
+    }
+
+    /** 分享链接请求：按 fileId 分享单个文件；expiresIn 省略或为 0 表示永久，filename 为分享展示名（默认文件原名）。 */
+    public record ShareLinkRequest(Long fileId, Long expiresIn, String filename) {
+        public static ShareLinkRequest ofFileId(long fileId) { return new ShareLinkRequest(fileId, null, null); }
+        public ShareLinkRequest expiresIn(long v) { return new ShareLinkRequest(fileId, v, filename); }
+        public ShareLinkRequest filename(String v) { return new ShareLinkRequest(fileId, expiresIn, v); }
     }
 
     // ===== 简单上传（预签名直传） =====
@@ -318,7 +332,19 @@ public final class ContentCenterClient {
         CdnLinkResponse resp = postJson("/api/open/cdn-links", body, CdnLinkResponse.class);
         return new CdnLink(resp.url(), resp.expiresIn(), resp.permanent(), resp.contentType());
     }
-        
+
+    // ===== 分享链接 =====
+
+    /** 为本应用已完成上传的文件创建内容中心分享页链接；默认永久有效。 */
+    public ShareLink createShareLink(ShareLinkRequest request) {
+        Map<String, Object> body = new HashMap<>();
+        putIfNotNull(body, "fileId", request.fileId());
+        putIfNotNull(body, "expireSeconds", request.expiresIn());
+        putIfNotNull(body, "filename", request.filename());
+        ShareLinkResponse resp = postJson("/api/open/share-links", body, ShareLinkResponse.class);
+        return new ShareLink(resp.code(), resp.url(), resp.expireAt());
+    }
+
     // ===== 批量删除 =====
 
     /** 批量删除结果：deletedFiles=已删除的文件记录数，failedObjects=对象存储清理未成功的数量 */

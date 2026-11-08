@@ -4,6 +4,7 @@ import com.kk.openapi.OpenAppPrincipal;
 import com.kk.openapi.entity.OpenApp;
 import com.kk.openapi.service.OpenAppService;
 import com.kk.openapi.service.OpenFileService;
+import com.kk.share.service.ShareLinkService;
 import com.kk.storage.service.MultipartUploadService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import com.kk.util.ratelimit.RateLimit;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -108,12 +111,28 @@ public class OpenFileController {
                 cdnUrl(result.token(), request), result.expiresIn(), result.permanent(), result.contentType());
     }
 
+    /** 为本应用文件创建内容中心分享页链接；expireSeconds 省略或为 0 表示永久。 */
+    @PostMapping("/share-links")
+    @RateLimit(ip = true, capacity = 60, refillRate = 10)
+    public ShareLinkResponse shareLink(@RequestBody ShareLinkReq req, Authentication auth,
+                                       HttpServletRequest request) {
+        OpenApp app = currentApp(auth);
+        ShareLinkService.CreatedShare share = openFileService.shareLink(
+                app, req.fileId(), req.expireSeconds(), req.filename());
+        String url = baseUrl(request) + "/share?s=" + URLEncoder.encode(share.code(), StandardCharsets.UTF_8);
+        return new ShareLinkResponse(share.code(), url, share.expireAt());
+    }
+
     private String cdnUrl(String token, HttpServletRequest request) {
+        return baseUrl(request) + "/file/cdn/" + token;
+    }
+
+    private String baseUrl(HttpServletRequest request) {
         String base = StringUtils.hasText(publicBaseUrl)
                 ? publicBaseUrl.trim()
                 : requestOrigin(request);
         while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
-        return base + "/file/cdn/" + token;
+        return base;
     }
 
     private String requestOrigin(HttpServletRequest request) {
@@ -158,6 +177,11 @@ public class OpenFileController {
     public record CdnLinkReq(Long fileId, Long expiresIn) {}
 
     public record CdnLinkResponse(String url, long expiresIn, boolean permanent, String contentType) {}
+
+    public record ShareLinkReq(Long fileId, Long expireSeconds, String filename) {}
+
+    /** expireAt 为毫秒时间戳，永久分享为 null */
+    public record ShareLinkResponse(String code, String url, Long expireAt) {}
     
     public record BatchDeleteReq(List<Long> fileIds) {}
 }
