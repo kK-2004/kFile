@@ -11,7 +11,7 @@ go get github.com/kK-2004/kFile/sdk/go
 发布时由 CI 创建 `sdk/go/vX.Y.Z` Git tag；消费方仍使用 `@vX.Y.Z` 获取对应版本：
 
 ```bash
-go get github.com/kK-2004/kFile/sdk/go@v0.1.2
+go get github.com/kK-2004/kFile/sdk/go@v0.1.3
 ```
 
 ## Simple upload
