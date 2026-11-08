@@ -74,7 +74,7 @@ public class AliOssBrowserService implements StorageBrowserService {
         try {
             ossClient.deleteObject(properties.getBucket(), storageKey);
         } catch (Exception e) {
-            log.warn("OSS 删除对象失败: key={}, msg={}", storageKey, e.getMessage());
+            throw new IllegalStateException("OSS 删除对象失败: " + storageKey, e);
         }
     }
 

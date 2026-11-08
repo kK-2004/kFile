@@ -43,7 +43,7 @@ public class OpenFileController {
     @RateLimit(ip = true, capacity = 30, refillRate = 10)
     public OpenFileService.UploadInitResult uploadInit(@RequestBody UploadInitReq req, Authentication auth) {
         OpenApp app = currentApp(auth);
-        return openFileService.initUpload(app, req.originalName(), req.contentType(), req.path(), req.source());
+        return openFileService.initUpload(app, req.originalName(), req.contentType(), req.size(), req.path(), req.source());
     }
 
     /** 简单直传第二步：对象 PUT 完成后确认登记（stat 校验回填真实 size） */

@@ -61,7 +61,7 @@ public class OpenAppService {
     }
 
     @Transactional
-    public CreatedApp create(String appName, String description, String rootPath, String defaultSource) {
+    public CreatedApp create(String appName, String description, String rootPath, String defaultSource, List<String> allowedContentTypes, long maxUploadBytes) {
         if (appName == null || appName.contains("/") || appName.contains("\\")) {
             throw new IllegalArgumentException("应用名不能包含路径分隔符: " + appName);
         }
@@ -75,6 +75,7 @@ public class OpenAppService {
         app.setDescription(description);
         app.setRootPath(normalizeRootPath(rootPath));
         app.setDefaultSource(normalizeDefaultSource(defaultSource));
+        OpenAppUploadPolicy.configure(app, allowedContentTypes, maxUploadBytes);
         app.setEnabled(true);
         app.setTokenHash(crypto.sha256Hex(token));
         return new CreatedApp(openAppRepository.save(app), token);
@@ -116,6 +117,13 @@ public class OpenAppService {
     public void updateDefaultSource(Long id, String defaultSource) {
         OpenApp app = requireApp(id);
         app.setDefaultSource(normalizeDefaultSource(defaultSource));
+        openAppRepository.save(app);
+    }
+
+    @Transactional
+    public void updateUploadPolicy(Long id, List<String> types, long maxBytes) {
+        OpenApp app = requireApp(id);
+        OpenAppUploadPolicy.configure(app, types, maxBytes);
         openAppRepository.save(app);
     }
 

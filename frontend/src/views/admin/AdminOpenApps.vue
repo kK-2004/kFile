@@ -67,6 +67,16 @@
           </el-select>
           <div class="hint">该应用 SDK 调用未显式传 source 时使用</div>
         </el-form-item>
+        <el-form-item label="允许文件类型">
+          <el-select v-model="createForm.allowedContentTypes" multiple filterable allow-create default-first-option style="width:100%" placeholder="选择或输入 MIME 类型">
+            <el-option v-for="option in uploadTypes" :key="option.value" :value="option.value" :label="option.label" />
+          </el-select>
+          <div class="hint">可输入自定义类型，如 application/pdf、text/plain；支持 image/* 这类类型分组，*/* 表示不限类型</div>
+        </el-form-item>
+        <el-form-item label="大小上限">
+          <el-input-number v-model="createForm.maxUploadMb" :min="1" :precision="0" />
+          <span class="hint">MiB / 文件</span>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
@@ -94,6 +104,16 @@
             <el-option v-for="s in sources" :key="s.id" :value="s.id" :label="`${s.label}（${s.id}）`" />
           </el-select>
           <div class="hint">该应用 SDK 调用未显式传 source 时使用；只影响后续上传/下载路由，已有文件不受影响</div>
+        </el-form-item>
+        <el-form-item label="允许文件类型">
+          <el-select v-model="editForm.allowedContentTypes" multiple filterable allow-create default-first-option style="width:100%" placeholder="选择或输入 MIME 类型">
+            <el-option v-for="option in uploadTypes" :key="option.value" :value="option.value" :label="option.label" />
+          </el-select>
+          <div class="hint">可输入自定义类型，如 application/pdf、text/plain；支持 image/* 这类类型分组，*/* 表示不限类型</div>
+        </el-form-item>
+        <el-form-item label="大小上限">
+          <el-input-number v-model="editForm.maxUploadMb" :min="1" :precision="0" />
+          <span class="hint">MiB / 文件</span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -156,12 +176,25 @@ onMounted(async () => {
   } catch {}
 })
 
+const uploadTypes = [
+  { label: '全部类型', value: '*/*' },
+  { label: '图片', value: 'image/*' },
+  { label: '音频', value: 'audio/*' },
+  { label: '视频', value: 'video/*' },
+  { label: 'PDF', value: 'application/pdf' },
+  { label: '文本', value: 'text/*' },
+  { label: 'ZIP', value: 'application/zip' },
+  { label: 'Word', value: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+  { label: 'Excel', value: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+  { label: 'PowerPoint', value: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }
+]
+
 // ===== 新建 =====
 const createVisible = ref(false)
 const creating = ref(false)
-const createForm = ref({ appName: '', description: '', rootPath: '', defaultSource: '' })
+const createForm = ref({ appName: '', description: '', rootPath: '', defaultSource: '', allowedContentTypes: ['image/*', 'audio/*', 'video/*'], maxUploadMb: 50 })
 const openCreate = () => {
-  createForm.value = { appName: '', description: '', rootPath: '', defaultSource: '' }
+  createForm.value = { appName: '', description: '', rootPath: '', defaultSource: '', allowedContentTypes: ['image/*', 'audio/*', 'video/*'], maxUploadMb: 50 }
   createVisible.value = true
 }
 const submitCreate = async () => {
@@ -173,7 +206,9 @@ const submitCreate = async () => {
       appName: name,
       description: (createForm.value.description || '').trim(),
       rootPath: (createForm.value.rootPath || '').trim(),
-      defaultSource: (createForm.value.defaultSource || '').trim()
+      defaultSource: (createForm.value.defaultSource || '').trim(),
+      allowedContentTypes: createForm.value.allowedContentTypes,
+      maxUploadBytes: createForm.value.maxUploadMb * 1024 * 1024
     })
     createVisible.value = false
     showToken(data?.token, `应用「${name}」已创建`)
@@ -186,10 +221,11 @@ const submitCreate = async () => {
 // ===== 编辑（rootPath 变更 = 同步迁移） =====
 const editVisible = ref(false)
 const editing = ref(false)
-const editForm = ref({ id: null, appName: '', description: '', rootPath: '', defaultSource: '' })
+const editForm = ref({ id: null, appName: '', description: '', rootPath: '', defaultSource: '', allowedContentTypes: ['image/*', 'audio/*', 'video/*'], maxUploadMb: 50 })
 const openEdit = (row) => {
   editForm.value = { id: row.id, appName: row.appName, description: row.description || '',
-    rootPath: row.rootPath || '', defaultSource: row.defaultSource || '' }
+    rootPath: row.rootPath || '', defaultSource: row.defaultSource || '',
+    allowedContentTypes: [...row.allowedContentTypes], maxUploadMb: row.maxUploadBytes / 1024 / 1024 }
   editVisible.value = true
 }
 const submitEdit = async () => {
@@ -209,7 +245,7 @@ const submitEdit = async () => {
   }
   try {
     editing.value = true
-    const payload = { description: (f.description || '').trim() }
+    const payload = { description: (f.description || '').trim(), allowedContentTypes: f.allowedContentTypes, maxUploadBytes: f.maxUploadMb * 1024 * 1024 }
     if (rootChanged) payload.rootPath = newRoot
     if (sourceChanged) payload.defaultSource = newSource
     const { data } = await api.adminOpenAppUpdate(f.id, payload)

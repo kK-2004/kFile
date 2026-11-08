@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 
@@ -73,6 +74,7 @@ class OpenFileServiceTest {
                 minioProperties, ossProperties, multipartProvider, cdnPreviewLinkService, shareLinkService);
 
         app = new OpenApp();
+        app.setAllowedContentTypes("image/*,audio/*,video/*,application/pdf,application/octet-stream");
         app.setId(7L);
         app.setAppName("crm");
 
@@ -137,7 +139,7 @@ class OpenFileServiceTest {
         });
 
         OpenFileService.UploadInitResult r =
-                service.initUpload(app, "report.pdf", "application/pdf", "avatars", "oss");
+                service.initUpload(app, "report.pdf", "application/pdf", 100L, "avatars", "oss");
 
         assertThat(r.source()).isEqualTo("oss");
         assertThat(r.putUrl()).isEqualTo("https://oss/put");
@@ -160,7 +162,7 @@ class OpenFileServiceTest {
         });
 
         OpenFileService.UploadInitResult result =
-                service.initUpload(app, "cover.PNG", "application/octet-stream", "avatars", "oss");
+                service.initUpload(app, "cover.PNG", "application/octet-stream", 100L, "avatars", "oss");
 
         assertThat(result.contentType()).isEqualTo("image/png");
         verify(ossSvc).presignedPutUrl(anyString(), anyLong(), eq("image/png"));
@@ -182,7 +184,7 @@ class OpenFileServiceTest {
 
     @Test
     void illegalPathSegmentRejected() {
-        assertThatThrownBy(() -> service.initUpload(app, "a.pdf", null, "../etc", "oss"))
+        assertThatThrownBy(() -> service.initUpload(app, "a.pdf", "application/pdf", 100L, "../etc", "oss"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -192,6 +194,7 @@ class OpenFileServiceTest {
         f.setId(99L);
         f.setOpenAppId(7L);
         f.setName("report.pdf");
+        f.setContentType("application/pdf");
         f.setType(StoredFile.TYPE_FILE);
         f.setStatus(StoredFile.STATUS_UPLOADING);
         when(storedFileRepository.findByStorageKeyAndStatus("k1", StoredFile.STATUS_UPLOADING))
@@ -233,6 +236,124 @@ class OpenFileServiceTest {
         assertThatThrownBy(() -> service.completeUpload(app, "k1", "oss"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("其他应用");
+    }
+
+    @Test
+    void initRequiresSizeAndRejectsInvalidSizeBeforeSigning() {
+        app.setMaxUploadBytes(100);
+        assertThatThrownBy(() -> service.initUpload(app, "a.pdf", "application/pdf", null, null, "oss"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("size");
+        for (long size : new long[]{0, -1, 101}) {
+            assertThatThrownBy(() -> service.initUpload(app, "a.pdf", "application/pdf", size, null, "oss"))
+                    .isInstanceOf(ResponseStatusException.class);
+        }
+        verify(ossSvc, never()).presignedPutUrl(anyString(), anyLong(), anyString());
+        verify(storedFileRepository, never()).save(any());
+    }
+
+    @Test
+    void completeRejectsActualSizeDeletesObjectAndMarksFailed() {
+        app.setMaxUploadBytes(100);
+        StoredFile file = appFile(99, 7L, StoredFile.STATUS_UPLOADING);
+        when(storedFileRepository.findByStorageKeyAndStatus("key", StoredFile.STATUS_UPLOADING)).thenReturn(Optional.of(file));
+        for (long actualSize : new long[]{0, 101}) {
+            when(ossSvc.stat("key")).thenReturn(new StorageBrowserService.Entry("a.pdf", actualSize, new Date(), "key", "application/pdf"));
+            assertThatThrownBy(() -> service.completeUpload(app, "key", "oss"))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE));
+            assertThat(file.getStatus()).isEqualTo(StoredFile.STATUS_FAILED);
+            assertThat(file.getSize()).isEqualTo(actualSize);
+        }
+        verify(ossSvc, times(2)).delete("key");
+        verify(storedFileRepository, times(2)).save(file);
+    }
+
+    @Test
+    void deleteFailureIsReportedAndFileRemainsFailed() {
+        app.setMaxUploadBytes(100);
+        StoredFile file = appFile(99, 7L, StoredFile.STATUS_UPLOADING);
+        when(storedFileRepository.findByStorageKeyAndStatus("key", StoredFile.STATUS_UPLOADING)).thenReturn(Optional.of(file));
+        when(ossSvc.stat("key")).thenReturn(new StorageBrowserService.Entry("a.pdf", 101, new Date(), "key", "application/pdf"));
+        doThrow(new IllegalStateException("storage unavailable")).when(ossSvc).delete("key");
+        assertThatThrownBy(() -> service.completeUpload(app, "key", "oss"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY));
+        assertThat(file.getStatus()).isEqualTo(StoredFile.STATUS_FAILED);
+        verify(storedFileRepository).save(file);
+    }
+
+    @Test
+    void multipartRejectsActualSizeAndMarksBothRecordsFailed() {
+        app.setMaxUploadBytes(100);
+        String scoped = MultipartUploadService.scopedContentMd5("open-app", 7L, "md5");
+        when(multipartUploadService.complete(scoped, List.of())).thenReturn(new MultipartUploadService.CompleteResult("key", 99L));
+        StoredFile file = appFile(99, 7L, StoredFile.STATUS_UPLOADED);
+        when(storedFileRepository.findById(99L)).thenReturn(Optional.of(file));
+        when(minioSvc.stat("key")).thenReturn(new StorageBrowserService.Entry("a.pdf", 101, new Date(), "key", "application/pdf"));
+        assertThatThrownBy(() -> service.multipartComplete(app, "md5", List.of()))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(file.getStatus()).isEqualTo(StoredFile.STATUS_FAILED);
+        verify(minioSvc).delete("key");
+        verify(multipartUploadService).markFailed(scoped);
+        verify(storedFileRepository).save(file);
+    }
+
+    @Test
+    void completeUsesTypeAcceptedAtInitEvenIfAppTypePolicyChanged() {
+        app.setAllowedContentTypes("image/*");
+        StoredFile file = appFile(99, 7L, StoredFile.STATUS_UPLOADING);
+        file.setContentType("application/pdf");
+        when(storedFileRepository.findByStorageKeyAndStatus("key", StoredFile.STATUS_UPLOADING)).thenReturn(Optional.of(file));
+        when(ossSvc.stat("key")).thenReturn(new StorageBrowserService.Entry("a.pdf", 100, new Date(), "key", "application/pdf"));
+        assertThat(service.completeUpload(app, "key", "oss").size()).isEqualTo(100);
+        verify(ossSvc, never()).delete(anyString());
+    }
+
+    @Test
+    void rejectedCompletionCommitsFailureThroughSpringTransactionInterceptor() {
+        app.setMaxUploadBytes(100);
+        StoredFile file = appFile(99, 7L, StoredFile.STATUS_UPLOADING);
+        when(storedFileRepository.findByStorageKeyAndStatus("key", StoredFile.STATUS_UPLOADING)).thenReturn(Optional.of(file));
+        when(ossSvc.stat("key")).thenReturn(new StorageBrowserService.Entry("a.pdf", 101, new Date(), "key", "application/pdf"));
+        var manager = org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class);
+        var status = new org.springframework.transaction.support.SimpleTransactionStatus();
+        when(manager.getTransaction(any())).thenReturn(status);
+        var factory = new org.springframework.aop.framework.ProxyFactory(service);
+        factory.setProxyTargetClass(true);
+        factory.addAdvice(new org.springframework.transaction.interceptor.TransactionInterceptor(manager,
+                new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
+        OpenFileService transactional = (OpenFileService) factory.getProxy();
+
+        assertThatThrownBy(() -> transactional.completeUpload(app, "key", "oss"))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(manager).commit(status);
+        verify(manager, never()).rollback(any());
+        assertThat(file.getStatus()).isEqualTo(StoredFile.STATUS_FAILED);
+    }
+
+    @Test
+    void rejectedMultipartCompletionCommitsFailureThroughSpringTransactionInterceptor() {
+        app.setMaxUploadBytes(100);
+        String scoped = MultipartUploadService.scopedContentMd5("open-app", 7L, "md5");
+        when(multipartUploadService.complete(scoped, List.of())).thenReturn(new MultipartUploadService.CompleteResult("key", 99L));
+        StoredFile file = appFile(99, 7L, StoredFile.STATUS_UPLOADED);
+        when(storedFileRepository.findById(99L)).thenReturn(Optional.of(file));
+        when(minioSvc.stat("key")).thenReturn(new StorageBrowserService.Entry("a.pdf", 101, new Date(), "key", "application/pdf"));
+        var manager = org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class);
+        var status = new org.springframework.transaction.support.SimpleTransactionStatus();
+        when(manager.getTransaction(any())).thenReturn(status);
+        var factory = new org.springframework.aop.framework.ProxyFactory(service);
+        factory.setProxyTargetClass(true);
+        factory.addAdvice(new org.springframework.transaction.interceptor.TransactionInterceptor(manager,
+                new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
+        OpenFileService transactional = (OpenFileService) factory.getProxy();
+
+        assertThatThrownBy(() -> transactional.multipartComplete(app, "md5", List.of()))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(manager).commit(status);
+        verify(manager, never()).rollback(any());
+        verify(multipartUploadService).markFailed(scoped);
+        assertThat(file.getStatus()).isEqualTo(StoredFile.STATUS_FAILED);
     }
 
     // ===== 分享链接 =====
@@ -320,6 +441,8 @@ class OpenFileServiceTest {
                 .thenReturn(init);
         StoredFile f = new StoredFile();
         f.setId(55L);
+        f.setContentType("application/octet-stream");
+        f.setSize(100L);
         when(storedFileRepository.findById(55L)).thenReturn(Optional.of(f));
 
         MultipartUploadService.InitResult r = service.multipartInit(app, "big.bin", null, 100L, 10, "md5", null, "minio");
@@ -338,6 +461,8 @@ class OpenFileServiceTest {
                 .thenReturn(init);
         StoredFile f = new StoredFile();
         f.setId(55L);
+        f.setContentType("application/octet-stream");
+        f.setSize(100L);
         f.setOpenAppId(8L);
         when(storedFileRepository.findById(55L)).thenReturn(Optional.of(f));
 

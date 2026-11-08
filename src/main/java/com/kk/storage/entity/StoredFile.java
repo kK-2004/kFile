@@ -66,7 +66,7 @@ public class StoredFile {
     @Column(name = "content_type", length = 255)
     private String contentType;
 
-    /** 上传状态：UPLOADED（默认，含非分片文件）/ UPLOADING（分片上传中） */
+    /** 上传状态：UPLOADED（完成）/ UPLOADING（上传中）/ FAILED（校验失败） */
     @Column(length = 16)
     private String status;
 
@@ -80,4 +80,5 @@ public class StoredFile {
     public static final String TYPE_FILE = "FILE";
     public static final String STATUS_UPLOADED = "UPLOADED";
     public static final String STATUS_UPLOADING = "UPLOADING";
+    public static final String STATUS_FAILED = "FAILED";
 }

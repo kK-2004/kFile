@@ -85,17 +85,20 @@ public class OpenFileService {
     public record UploadInitResult(String storageKey, String source, String putUrl, long expiresIn,
                                    Long fileId, String contentType) {}
 
-    public UploadInitResult initUpload(OpenApp app, String originalName, String contentType, String path, String source) {
+    public UploadInitResult initUpload(OpenApp app, String originalName, String contentType, Long size, String path, String source) {
         if (!StringUtils.hasText(originalName)) {
             throw new IllegalArgumentException("originalName 不能为空");
         }
+        String effectiveContentType = UploadContentTypeResolver.resolve(originalName, contentType);
+        OpenAppUploadPolicy.validateType(app, effectiveContentType);
+        if (size == null) throw new IllegalArgumentException("size 不能为空");
+        OpenAppUploadPolicy.validateSize(app, size);
         String src = resolveSource(source, app);
         StorageBrowserService svc = registry.get(src);
         Long parentId = resolveAppFolder(app, path);
         String rootPrefix = rootPrefixFor(svc.sourceId());
         String folderPath = storedFileService.resolveFolderPath(parentId);
         String storageKey = StorageKeys.buildDirectUploadKey(rootPrefix, folderPath, originalName);
-        String effectiveContentType = UploadContentTypeResolver.resolve(originalName, contentType);
         String putUrl = svc.presignedPutUrl(storageKey, DIRECT_EXPIRE_SECONDS, effectiveContentType);
 
         StoredFile pre = new StoredFile();
@@ -116,6 +119,8 @@ public class OpenFileService {
 
     public record UploadCompleteResult(Long fileId, String name, long size, String contentType) {}
 
+    // 校验拒绝和对象删除失败均须提交 FAILED，不能随错误响应一起回滚。
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public UploadCompleteResult completeUpload(OpenApp app, String storageKey, String source) {
         if (!StringUtils.hasText(storageKey)) {
             throw new IllegalArgumentException("storageKey 不能为空");
@@ -131,6 +136,7 @@ public class OpenFileService {
         if (entry == null) {
             throw new IllegalArgumentException("对象尚未上传或不存在，请先 PUT 到 putUrl 后再确认: " + storageKey);
         }
+        validateCompletedSize(app, svc, storageKey, f, entry.getSize(), null);
         f.setSize(entry.getSize());
         if (!StringUtils.hasText(f.getContentType()) && StringUtils.hasText(entry.getContentType())) {
             f.setContentType(entry.getContentType());
@@ -146,6 +152,9 @@ public class OpenFileService {
     public MultipartUploadService.InitResult multipartInit(OpenApp app, String originalName, String contentType,
                                                             long fileSize, int totalChunks, String contentMd5,
                                                             String path, String source) {
+        contentType = UploadContentTypeResolver.resolve(originalName, contentType);
+        OpenAppUploadPolicy.validateType(app, contentType);
+        OpenAppUploadPolicy.validateSize(app, fileSize);
         MultipartUploadService mp = multipartUploadService.getIfAvailable();
         String src = resolveSource(source, app);
         if (mp == null || !SOURCE_MINIO.equals(src)) {
@@ -163,6 +172,8 @@ public class OpenFileService {
         if (result.storedFileId != null) {
             StoredFile f = storedFileRepository.findById(result.storedFileId)
                     .orElseThrow(() -> new IllegalArgumentException("分片上传文件记录不存在"));
+            OpenAppUploadPolicy.validateType(app, f.getContentType());
+            OpenAppUploadPolicy.validateSize(app, f.getSize());
             if (f.getOpenAppId() == null && f.getUploaderId() == null) {
                     f.setOpenAppId(app.getId());
                     storedFileRepository.save(f);
@@ -182,6 +193,8 @@ public class OpenFileService {
 
     public record MultipartCompleteResult(String storageKey, Long fileId, long size) {}
 
+    // 分片合并不受数据库回滚控制；校验拒绝时清理对象并提交两个记录的 FAILED 状态。
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public MultipartCompleteResult multipartComplete(OpenApp app, String contentMd5,
                                                      List<MultipartUploadService.PartETag> parts) {
         MultipartUploadService mp = requireMultipart();
@@ -190,8 +203,29 @@ public class OpenFileService {
         MultipartUploadService.CompleteResult result = mp.complete(scopedMd5, parts);
         StoredFile f = result.storedFileId() == null ? null
                 : storedFileRepository.findById(result.storedFileId()).orElse(null);
-        return new MultipartCompleteResult(result.storageKey(), result.storedFileId(),
-                f != null ? f.getSize() : 0);
+        if (f == null) throw new IllegalStateException("分片上传文件记录不存在");
+        StorageBrowserService.Entry entry = registry.get(SOURCE_MINIO).stat(result.storageKey());
+        if (entry == null) throw new IllegalStateException("分片上传对象不存在");
+        validateCompletedSize(app, registry.get(SOURCE_MINIO), result.storageKey(), f, entry.getSize(), scopedMd5);
+        f.setSize(entry.getSize());
+        storedFileRepository.save(f);
+        return new MultipartCompleteResult(result.storageKey(), result.storedFileId(), f.getSize());
+    }
+
+    private void validateCompletedSize(OpenApp app, StorageBrowserService storage, String storageKey,
+                                       StoredFile file, long actualSize, String multipartContentMd5) {
+        if (OpenAppUploadPolicy.allowsSize(app, actualSize)) return;
+        file.setSize(actualSize);
+        file.setStatus(StoredFile.STATUS_FAILED);
+        storedFileRepository.save(file);
+        if (multipartContentMd5 != null) requireMultipart().markFailed(multipartContentMd5);
+        try {
+            storage.delete(storageKey);
+        } catch (RuntimeException e) {
+            // 对象存储边界：保留 FAILED 状态，明确告知清理失败，不能伪装成已删除。
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "上传大小校验失败，存储对象删除失败", e);
+        }
+        throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "文件为空或超过该开放应用的上传大小上限");
     }
 
     private MultipartUploadService requireMultipart() {

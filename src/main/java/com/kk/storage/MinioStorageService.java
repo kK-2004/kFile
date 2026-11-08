@@ -55,7 +55,7 @@ public class MinioStorageService implements StorageBrowserService {
                     .object(storageKey)
                     .build());
         } catch (Exception e) {
-            log.warn("MinIO 删除对象失败: key={}, msg={}", storageKey, e.getMessage());
+            throw new IllegalStateException("MinIO 删除对象失败: " + storageKey, e);
         }
     }
 

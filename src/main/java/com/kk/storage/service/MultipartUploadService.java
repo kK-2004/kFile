@@ -277,6 +277,15 @@ public class MultipartUploadService {
         return new CompleteResult(u.getStorageKey(), u.getStoredFileId());
     }
 
+    /** 合并对象被开放应用的真实大小校验拒绝后，不再允许续传或重复完成。 */
+    @Transactional
+    public void markFailed(String contentMd5) {
+        StoredFileUpload upload = uploadRepository.findByContentMd5ForUpdate(contentMd5)
+                .orElseThrow(() -> new IllegalStateException("分片上传记录不存在"));
+        upload.setStatus(StoredFileUpload.STATUS_FAILED);
+        uploadRepository.save(upload);
+    }
+
     /** 删除分片对象（complete 失败时清理）+ abort multipart。 */
     public void abort(String contentMd5) {
         uploadRepository.findByContentMd5(contentMd5).ifPresent(this::abortInternal);

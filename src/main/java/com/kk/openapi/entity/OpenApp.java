@@ -43,6 +43,15 @@ public class OpenApp {
     @Column(name = "default_source", length = 16)
     private String defaultSource;
 
+    // 逗号分隔的 MIME 规则；默认 "*/*" 不限类型，使升级前已有的应用保持原行为
+    // 大小上限默认 50 MiB
+    @Column(name = "allowed_content_types", nullable = false,
+            columnDefinition = "varchar(2048) default '*/*'")
+    private String allowedContentTypes = "*/*";
+
+    @Column(name = "max_upload_bytes", nullable = false, columnDefinition = "bigint default 52428800")
+    private long maxUploadBytes = 52428800L;
+
     /** 禁用后 token 立即失效 */
     @Column(nullable = false)
     private boolean enabled = true;

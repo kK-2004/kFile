@@ -68,7 +68,7 @@ class OpenAppServiceTest {
         when(registry.get("minio")).thenReturn(minioSvc);
         when(minioSvc.sourceId()).thenReturn("minio");
 
-        OpenAppService.CreatedApp created = service.create("crm", "客户系统", "crm/2026", "minio");
+        OpenAppService.CreatedApp created = service.create("crm", "客户系统", "crm/2026", "minio", java.util.List.of("image/*", "audio/*", "video/*"), 52428800L);
 
         assertThat(created.token()).startsWith("kfile_").hasSizeGreaterThan(20);
         assertThat(created.app().getTokenHash()).isEqualTo(crypto.sha256Hex(created.token()));
@@ -82,7 +82,7 @@ class OpenAppServiceTest {
         when(openAppRepository.existsByAppName("crm")).thenReturn(false);
         when(registry.get("bad")).thenThrow(new IllegalArgumentException("未知或未启用的数据源: bad"));
 
-        assertThatThrownBy(() -> service.create("crm", null, null, "bad"))
+        assertThatThrownBy(() -> service.create("crm", null, null, "bad", java.util.List.of("image/*", "audio/*", "video/*"), 52428800L))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("未知或未启用");
         verify(openAppRepository, never()).save(any());
@@ -112,7 +112,7 @@ class OpenAppServiceTest {
     @Test
     void createDuplicateNameRejectedWith409() {
         when(openAppRepository.existsByAppName("crm")).thenReturn(true);
-        assertThatThrownBy(() -> service.create("crm", null, null, null))
+        assertThatThrownBy(() -> service.create("crm", null, null, null, java.util.List.of("image/*", "audio/*", "video/*"), 52428800L))
                 .isInstanceOf(ResponseStatusException.class)
                 .extracting(e -> ((ResponseStatusException) e).getStatusCode())
                 .isEqualTo(HttpStatus.CONFLICT);
@@ -121,7 +121,7 @@ class OpenAppServiceTest {
 
     @Test
     void createRejectsAppNameWithPathSeparator() {
-        assertThatThrownBy(() -> service.create("a/b", null, null, null))
+        assertThatThrownBy(() -> service.create("a/b", null, null, null, java.util.List.of("image/*", "audio/*", "video/*"), 52428800L))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

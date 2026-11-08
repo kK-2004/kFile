@@ -41,7 +41,7 @@ public class OpenAppController {
     @PreAuthorize("hasRole('SUPER')")
     public Map<String, Object> create(@RequestBody CreateReq req) {
         OpenAppService.CreatedApp created =
-                openAppService.create(req.appName(), req.description(), req.rootPath(), req.defaultSource());
+                openAppService.create(req.appName(), req.description(), req.rootPath(), req.defaultSource(), req.allowedContentTypes(), req.maxUploadBytes());
         Map<String, Object> resp = toMap(created.app());
         resp.put("token", created.token());
         return resp;
@@ -55,6 +55,7 @@ public class OpenAppController {
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('SUPER')")
     public Map<String, Object> update(@PathVariable Long id, @RequestBody UpdateReq req) {
+        openAppService.updateUploadPolicy(id, req.allowedContentTypes(), req.maxUploadBytes());
         OpenApp app = openAppService.requireApp(id);
         if (req.defaultSource() != null) {
             openAppService.updateDefaultSource(id, req.defaultSource());
@@ -114,6 +115,8 @@ public class OpenAppController {
         m.put("rootPath", app.getRootPath());
         m.put("rootPathEffective", OpenAppService.effectiveRoot(app));
         m.put("defaultSource", app.getDefaultSource());
+        m.put("allowedContentTypes", List.of(app.getAllowedContentTypes().split(",")));
+        m.put("maxUploadBytes", app.getMaxUploadBytes());
         m.put("enabled", app.isEnabled());
         m.put("lastUsedAt", app.getLastUsedAt());
         m.put("createdAt", app.getCreatedAt());
@@ -122,9 +125,9 @@ public class OpenAppController {
 
     // ===== 请求 DTO =====
 
-    public record CreateReq(String appName, String description, String rootPath, String defaultSource) {}
+    public record CreateReq(String appName, String description, String rootPath, String defaultSource, List<String> allowedContentTypes, long maxUploadBytes) {}
 
-    public record UpdateReq(String description, String rootPath, String defaultSource) {}
+    public record UpdateReq(String description, String rootPath, String defaultSource, List<String> allowedContentTypes, long maxUploadBytes) {}
 
     public record EnabledReq(boolean enabled) {}
 }

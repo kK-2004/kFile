@@ -70,6 +70,19 @@ class MultipartUploadServiceTest {
     }
 
     @Test
+    void failedMergedUploadCannotBeCompletedOrSignedAgain() {
+        StoredFileUpload upload = upload(StoredFileUpload.STATUS_UPLOADED, 2);
+        when(uploadRepository.findByContentMd5ForUpdate("md5")).thenReturn(Optional.of(upload));
+        when(uploadRepository.findByContentMd5("md5")).thenReturn(Optional.of(upload));
+        service.markFailed("md5");
+        assertThat(upload.getStatus()).isEqualTo(StoredFileUpload.STATUS_FAILED);
+        verify(uploadRepository).save(upload);
+        assertThatThrownBy(() -> service.complete("md5", List.of())).hasMessageContaining("已结束");
+        assertThatThrownBy(() -> service.sign("md5", 0)).hasMessageContaining("已结束");
+        verifyNoInteractions(s3, presigner);
+    }
+
+    @Test
     void idempotencyKeyIsNamespacedByOwner() {
         String appOne = MultipartUploadService.scopedContentMd5("open-app", 1L, "same-md5");
         String appTwo = MultipartUploadService.scopedContentMd5("open-app", 2L, "same-md5");
