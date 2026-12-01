@@ -25,7 +25,8 @@ import java.util.Set;
  * 以根文件夹为锚点，递归重算当前全部文件，与已存 {@link ShareLinkItem}（kind=FILE）按
  * {@code refId}（stored_file_id）做 diff：
  * <ul>
- *   <li>根文件夹已删除 → 将根条目（kind=FOLDER）{@code deleted=true}，并不重算子项（保留既有置灰）。</li>
+ *   <li>根文件夹已删除 → 根条目（kind=FOLDER）及全部子文件条目 {@code deleted=true}
+ *       （文件夹删除会级联删除其下对象，子条目不可再下载）。</li>
  *   <li>新增文件 → 插入 item（kind=FILE）。</li>
  *   <li>消失文件 → 对应 item {@code deleted=true}（保留行用于置灰展示与下载计数，不物理删）。</li>
  * </ul>
@@ -65,8 +66,18 @@ public class FolderSyncStrategy implements ShareSyncStrategy {
                     }
                 });
 
+        List<ShareLinkItem> existingFileItems = itemRepository.findByShareLinkIdOrderByRelativePath(link.getId()).stream()
+                .filter(it -> ShareLinkItem.KIND_FILE.equals(it.getKind()))
+                .toList();
+
         if (!rootExists) {
-            // 根文件夹已删：保留既有子条目原状返回，不重算
+            // 根文件夹已删：其下对象已随之删除，子条目全部置灰，不再现签下载地址
+            for (ShareLinkItem it : existingFileItems) {
+                if (!it.isDeleted()) {
+                    it.setDeleted(true);
+                    itemRepository.save(it);
+                }
+            }
             return;
         }
 
@@ -76,9 +87,6 @@ public class FolderSyncStrategy implements ShareSyncStrategy {
         collectFiles(rootOpt.get(), rootOpt.get().getName(), currentFiles);
 
         // 4) diff：以 refId 为键
-        List<ShareLinkItem> existingFileItems = itemRepository.findByShareLinkIdOrderByRelativePath(link.getId()).stream()
-                .filter(it -> ShareLinkItem.KIND_FILE.equals(it.getKind()))
-                .toList();
         Map<Long, ShareLinkItem> existingByRefId = new HashMap<>();
         Set<Long> existingRefIds = new HashSet<>();
         for (ShareLinkItem it : existingFileItems) {
